@@ -16,9 +16,6 @@ const firebaseConfig = {
   measurementId: "G-37VCBJ5C9T"
 };
 
-// Initialize Firebase
-const app = initializeApp(firebaseConfig);
-const analytics = getAnalytics(app);
 // Qué campos se copian cuando eliges un resultado del buscador.
 // Borra de la lista los que prefieras escribir tú.
 export const camposDelBuscador = ['titulo', 'autor', 'genero', 'caratula', 'paginas'];
