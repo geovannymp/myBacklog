@@ -1,6 +1,6 @@
 // Your web app's Firebase configuration
 // For Firebase JS SDK v7.20.0 and later, measurementId is optional
-const firebaseConfig = {
+export const firebaseConfig = {
   apiKey: "AIzaSyCNWOdjnfizx_waR76bn2MrxQPoFAQQ4N0",
   authDomain: "mi-estante-17b2d.firebaseapp.com",
   projectId: "mi-estante-17b2d",
