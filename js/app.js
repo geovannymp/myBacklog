@@ -251,8 +251,10 @@ createApp({
       const filas = [...activos.value].sort((a, b) => a.desde.localeCompare(b.desde)).map((i) => {
         const x = Math.max(0, pos(aDia(i.desde)));
         const abierta = i.estado === 'curso' && !i.fin;
-        return { item: items.value.find((o) => o.id === i.id), color: colorDe(i), x, ancho: Math.min(100, pos(aDia(i.hasta) + 1)) - x, abierta,
-          duracion: [i.tipo === 'libro' ? 'Book' : i.plataforma, plural(i.dias, 'day', 'days'), abierta && 'in progress'].filter(Boolean).join(', ') };
+        return {
+          item: items.value.find((o) => o.id === i.id), color: colorDe(i), x, ancho: Math.min(100, pos(aDia(i.hasta) + 1)) - x, abierta,
+          duracion: [i.tipo === 'libro' ? 'Book' : i.plataforma, plural(i.dias, 'day', 'days'), abierta && 'in progress'].filter(Boolean).join(', ')
+        };
       });
       return { marcas, filas };
     });
@@ -298,6 +300,53 @@ createApp({
       datos.guardarAjustes({ rawgKey: claveNueva.value.trim() }).catch((e) => avisar(explicar(e)));
       avisar('Key saved');
     }
+
+    // ---------- completar con RAWG ----------
+    const completar = reactive({ activo: false, hechos: 0, total: 0, fallas: 0, error: '', filas: [] });
+    // Faltan datos si no hay género, o si la portada no viene de internet.
+    const porCompletar = computed(() => items.value.filter((i) => i.tipo === 'juego' && (!i.genero || !/^https?:/.test(i.caratula || ''))));
+    const palabras = (t) => new Set(normal(t).replace(/['’]/g, '').replace(/\b(ii|iii|iv)\b/g, (r) => ({ ii: 2, iii: 3, iv: 4 }[r]))
+      .split(/[^a-z0-9]+/).filter(Boolean));
+    // 1 = mismas palabras, 0 = ninguna en común.
+    const parecido = (a, b) => {
+      const x = palabras(a), y = palabras(b);
+      return (2 * [...x].filter((p) => y.has(p)).length) / (x.size + y.size || 1);
+    };
+    async function buscarDatos() {
+      const lista = [...porCompletar.value];
+      Object.assign(completar, { activo: true, hechos: 0, total: lista.length, fallas: 0, error: '', filas: [] });
+      for (const i of lista) {
+        try {
+          const opciones = await buscarJuegos(i.titulo, ajustes.rawgKey);
+          const puntos = opciones.map((o) => parecido(i.titulo, o.titulo));
+          const mejor = puntos.indexOf(Math.max(...puntos));
+          if (opciones.length) completar.filas.push({ id: i.id, titulo: i.titulo, opciones, elegido: puntos[mejor] >= 0.75 ? mejor : -1 });
+          else completar.fallas++;
+        } catch (e) {
+          if (e.message.startsWith('RAWG')) { completar.error = e.message; break; }
+          completar.fallas++;
+        }
+        completar.hechos++;
+      }
+      completar.filas.sort((a, b) => (a.elegido < 0 ? 0 : 1) - (b.elegido < 0 ? 0 : 1)); // primero los dudosos
+      completar.activo = false;
+    }
+    async function aplicarDatos() {
+      const cambios = completar.filas.filter((f) => f.elegido >= 0).flatMap((f) => {
+        const i = items.value.find((x) => x.id === f.id);
+        const r = f.opciones[f.elegido];
+        if (!i) return [];
+        return [{
+          ...i, titulo: r.titulo, caratula: r.caratula || i.caratula, genero: i.genero || r.genero,
+          plataforma: i.plataforma || (r.plataformas.length === 1 ? r.plataformas[0] : ''), actualizado: Date.now()
+        }];
+      });
+      completar.filas = [];
+      try {
+        await datos.guardarVarios(cambios);
+        avisar(`Updated: ${cambios.length}`);
+      } catch (e) { avisar(explicar(e)); }
+    }
     function exportar() {
       const a = document.createElement('a');
       a.href = URL.createObjectURL(new Blob([aCsv(items.value)], { type: 'text/csv;charset=utf-8' }));
@@ -327,7 +376,7 @@ createApp({
       modoPrueba: datos.modoPrueba, sesion, items, ajustes, cargando, sincronia, errorAcceso, errorLogin, aviso, entrar, salir,
       vista, filtro, etiqueta, estados, conteo, enCurso, mostrarEnCurso, lista, avance, fechaCorta, pie, terminar, moverPagina,
       dialogo, form, sugeridas, errorForm, busqueda, abrir, cambiarTipo, cambiarEstado, buscar, elegir, enviar, eliminar,
-      anios, anio, frase, extra, linea, leyenda, colorDe, sinFechas, graficas, claveNueva, guardarClave, exportar, importar,
+      anios, anio, frase, extra, linea, leyenda, colorDe, sinFechas, graficas, claveNueva, guardarClave, completar, porCompletar, buscarDatos, aplicarDatos, exportar, importar,
     };
   },
 }).mount('#app');

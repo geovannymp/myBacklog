@@ -1,0 +1,317 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="theme-color" content="#090b0f">
+  <meta name="apple-mobile-web-app-title" content="Backlog">
+  <title>Backlog</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icono-192.png">
+  <link rel="apple-touch-icon" href="icons/icono-180.png">
+  <link rel="stylesheet" href="css/styles.css">
+  <script type="module" src="js/app.js"></script>
+</head>
+
+<body>
+  <p id="arranque">Loading. If nothing happens, open the app from its web address: double-clicking the file does not
+    work.</p>
+  <div id="app" v-cloak>
+
+    <main v-if="sesion === undefined" class="puerta">
+      <p>Checking your session</p>
+    </main>
+
+    <main v-else-if="!sesion || errorAcceso" class="puerta">
+      <div class="marca" aria-hidden="true"><i></i><i></i><i></i></div>
+      <h1>Backlog</h1>
+      <template v-if="errorAcceso">
+        <p>{{ errorAcceso }}</p>
+        <button class="principal" @click="salir">Use another account</button>
+      </template>
+      <template v-else>
+        <p>This backlog is private. Sign in with the authorized account.</p>
+        <button class="principal" @click="entrar">Sign in with Google</button>
+        <p v-if="errorLogin" class="error" role="alert">{{ errorLogin }}</p>
+      </template>
+    </main>
+
+    <template v-else>
+      <header class="barra">
+        <h1>Backlog</h1>
+        <nav aria-label="Sections">
+          <button v-for="v in [['estante','Library'],['resumen','Stats'],['cuenta','Account']]" :key="v[0]"
+            :aria-current="vista === v[0] ? 'page' : null" @click="vista = v[0]">{{ v[1] }}</button>
+        </nav>
+        <button class="principal agregar" @click="abrir()">Add</button>
+      </header>
+
+      <p v-if="modoPrueba" class="franja">Test mode: saved only in this browser</p>
+      <p v-else-if="sincronia.pendientes" class="franja">Some changes are not uploaded yet. They will sync when you are
+        back online.</p>
+
+      <main v-if="vista === 'estante'">
+        <div class="filtros">
+          <div class="segmento" role="group" aria-label="Type">
+            <button v-for="t in [['todo','All'],['juego','Games'],['libro','Books']]" :key="t[0]"
+              :aria-pressed="filtro.tipo === t[0]" @click="filtro.tipo = t[0]">{{ t[1] }}</button>
+          </div>
+          <input type="search" v-model="filtro.texto" placeholder="Search my backlog" aria-label="Search my backlog">
+          <select v-model="filtro.estado" aria-label="Status">
+            <option value="todos">All statuses ({{ conteo.todos }})</option>
+            <option v-for="e in estados" :key="e" :value="e">{{ etiqueta(e, filtro.tipo) }} ({{ conteo[e] }})</option>
+          </select>
+          <select v-model="filtro.orden" aria-label="Sort by">
+            <option value="reciente">Most recent</option>
+            <option value="titulo">By title</option>
+            <option value="calificacion">Top rated</option>
+          </select>
+        </div>
+
+        <p v-if="cargando" class="vacio">Loading your backlog</p>
+        <div v-else-if="!items.length" class="vacio">
+          <h2>Your backlog is empty</h2>
+          <p>Start with what you are playing or reading now.</p>
+          <button class="principal" @click="abrir()">Add your first one</button>
+        </div>
+
+        <template v-else>
+          <section v-if="mostrarEnCurso" aria-labelledby="t-curso">
+            <h2 id="t-curso">Now</h2>
+            <ul class="ahora">
+              <li v-for="i in enCurso" :key="i.id" :class="i.tipo" :style="{ '--c': colorDe(i) }">
+                <button class="portada" @click="abrir(i)" :aria-label="'Edit ' + i.titulo">
+                  <span class="sinimagen">{{ i.titulo }}</span>
+                  <template v-if="i.caratula">
+                    <img v-if="i.tipo === 'libro'" class="fondo" :src="i.caratula" alt=""
+                      @error="$event.target.hidden = true">
+                    <img :key="i.caratula" :src="i.caratula" alt="" @error="$event.target.hidden = true">
+                  </template>
+                </button>
+                <h3>{{ i.titulo }}</h3>
+                <p class="tenue">{{ i.tipo === 'libro' ? i.autor : i.plataforma }}<template v-if="i.inicio"> since {{
+                    fechaCorta(i.inicio) }}</template></p>
+                <progress v-if="avance(i) !== null" max="100" :value="avance(i)"
+                  :aria-label="'Progress ' + avance(i) + '%'"></progress>
+                <div class="acciones">
+                  <label v-if="i.tipo === 'libro'" class="pagina">Page
+                    <input type="number" inputmode="numeric" min="0" :max="i.paginas" :value="i.paginaActual || 0"
+                      @change="moverPagina(i, $event)">
+                    <span v-if="i.paginas" class="tenue">of {{ i.paginas }}</span>
+                  </label>
+                  <button class="texto" @click="terminar(i)">I finished it</button>
+                </div>
+              </li>
+            </ul>
+          </section>
+
+          <section v-if="lista.length" aria-label="Library">
+            <ul class="rejilla">
+              <li v-for="i in lista" :key="i.id" :style="{ '--c': colorDe(i) }">
+                <button @click="abrir(i)">
+                  <span class="portada"><span class="sinimagen">{{ i.titulo }}</span>
+                    <img v-if="i.caratula" :key="i.caratula" :src="i.caratula" alt="" loading="lazy"
+                      @error="$event.target.hidden = true"></span>
+                  <span class="renglon"><strong>{{ i.titulo }}</strong><span v-if="i.calificacion"
+                      :aria-label="i.calificacion + ' out of 10'">{{ i.calificacion }}</span></span>
+                  <span class="tenue">{{ pie(i) }}</span>
+                </button>
+              </li>
+            </ul>
+          </section>
+          <p v-else-if="!mostrarEnCurso" class="vacio">Nothing matches those filters.</p>
+        </template>
+      </main>
+
+      <main v-else-if="vista === 'resumen'">
+        <div class="titular">
+          <h2>{{ frase }}</h2>
+          <select v-model="anio" aria-label="Period">
+            <option v-for="a in anios" :key="a">{{ a }}</option>
+            <option value="todos">All</option>
+          </select>
+        </div>
+        <p v-if="extra">{{ extra }}</p>
+        <template v-if="linea.filas.length">
+          <ul class="leyenda">
+            <li v-for="l in leyenda" :key="l.nombre" :style="{ '--c': l.color }">{{ l.nombre }}</li>
+          </ul>
+          <div class="linea" role="group" aria-label="Duration of each game and book">
+            <div class="meses" aria-hidden="true"><span v-for="(m, n) in linea.marcas" :key="n"
+                :style="{ left: m.x + '%' }">{{ m.nombre }}</span></div>
+            <ol>
+              <li v-for="f in linea.filas" :key="f.item.id">
+                <button @click="abrir(f.item)" :title="f.item.titulo + ': ' + f.duracion">
+                  <span class="nombre"><strong>{{ f.item.titulo }}</strong><span class="tenue">{{ f.duracion
+                      }}</span></span>
+                  <span class="pista"><i :class="{ abierta: f.abierta }"
+                      :style="{ left: f.x + '%', width: f.ancho + '%', '--c': f.color }"></i></span>
+                </button>
+              </li>
+            </ol>
+          </div>
+          <div class="graficas">
+            <section v-for="g in graficas" :key="g.titulo">
+              <h3>{{ g.titulo }}</h3>
+              <ul>
+                <li v-for="f in g.filas" :key="f.nombre">
+                  <span>{{ f.nombre }}</span><b>{{ f.n }}</b>
+                  <div class="barra-h" :style="{ width: f.ancho + '%' }"><i v-for="t in f.tramos" :key="t.nombre"
+                      :title="t.nombre + ': ' + t.n" :style="{ flexGrow: t.n, background: t.color }"></i></div>
+                </li>
+              </ul>
+            </section>
+          </div>
+        </template>
+        <p v-else class="vacio">Your charts will appear here when you add something with a start date in this period.
+        </p>
+        <p v-if="sinFechas" class="nota">Missing dates, not shown in the charts: {{ sinFechas }}</p>
+      </main>
+
+      <main v-else class="cuenta">
+        <section>
+          <h2>Your data in Excel</h2>
+          <p>Download everything as a file that opens in Excel, Numbers or Google Sheets. You can also edit it and
+            upload it again.</p>
+          <div class="enlinea">
+            <button class="secundario" @click="exportar" :disabled="!items.length">Download</button>
+            <label class="secundario archivo">Upload file<input type="file" accept=".csv,text/csv"
+                @change="importar"></label>
+          </div>
+        </section>
+        <section>
+          <h2>RAWG key</h2>
+          <p>Used to search for games and fill in the title, genre, console and image for you. It is stored with your
+            data, not on GitHub.</p>
+          <form @submit.prevent="guardarClave" class="enlinea">
+            <input type="text" v-model="claveNueva" aria-label="RAWG key" autocomplete="off" autocapitalize="off"
+              spellcheck="false">
+            <button class="secundario">Save key</button>
+          </form>
+        </section>
+        <section v-if="ajustes.rawgKey && (porCompletar.length || completar.filas.length)">
+          <h2>Complete your games</h2>
+          <p>Get the official name, cover and genre from RAWG. You can review everything before saving.</p>
+          <button v-if="!completar.filas.length || completar.activo" class="secundario" @click="buscarDatos"
+            :disabled="completar.activo">
+            {{ completar.activo ? `Searching ${completar.hechos} of ${completar.total}` : `Find details for
+            ${porCompletar.length} games` }}</button>
+          <p v-if="completar.error" class="error" role="alert">{{ completar.error }}</p>
+          <p v-if="completar.fallas && !completar.activo">Games with no results: {{ completar.fallas }}. You can edit
+            them yourself or try again.</p>
+          <template v-if="completar.filas.length && !completar.activo">
+            <ul class="revision">
+              <li v-for="f in completar.filas" :key="f.id">
+                <img v-if="f.opciones[f.elegido]?.caratula" :src="f.opciones[f.elegido].caratula" alt=""
+                  loading="lazy"><i v-else></i>
+                <label><span>{{ f.titulo }}</span>
+                  <select v-model="f.elegido">
+                    <option :value="-1">Don't change</option>
+                    <option v-for="(o, n) in f.opciones" :key="o.id" :value="n">{{ o.titulo }}{{ o.detalle ? `
+                      (${o.detalle})` : '' }}</option>
+                  </select></label>
+              </li>
+            </ul>
+            <div class="enlinea">
+              <button class="principal" @click="aplicarDatos">Save {{ completar.filas.filter((f) => f.elegido >=
+                0).length }} games</button>
+              <button class="texto" @click="completar.filas = []">Cancel</button>
+            </div>
+          </template>
+        </section>
+        <section v-if="!modoPrueba">
+          <h2>Session</h2>
+          <p>You are signed in as {{ sesion.correo }}. Signing out deletes the copy on this device; nothing is deleted
+            from the cloud.</p>
+          <button class="secundario" @click="salir">Sign out</button>
+        </section>
+      </main>
+
+      <footer>Game data: <a href="https://rawg.io" target="_blank" rel="noopener">RAWG</a>. Book data: <a
+          href="https://openlibrary.org" target="_blank" rel="noopener">Open Library</a>.</footer>
+
+      <dialog ref="dialogo" aria-labelledby="t-form">
+        <form @submit.prevent="enviar" novalidate>
+          <div class="cabeza">
+            <h2 id="t-form">{{ form.id ? 'Edit' : 'Add' }}</h2>
+            <button type="button" class="plano" @click="dialogo.close()">Cancel</button>
+          </div>
+          <div class="segmento" role="group" aria-label="Type">
+            <button type="button" :aria-pressed="form.tipo === 'juego'" @click="cambiarTipo('juego')">Game</button>
+            <button type="button" :aria-pressed="form.tipo === 'libro'" @click="cambiarTipo('libro')">Book</button>
+          </div>
+
+          <div v-if="form.tipo === 'juego' && !ajustes.rawgKey" class="buscador">
+            <label for="clave">Paste your RAWG key to search for games. You only need to do this once.</label>
+            <div class="enlinea">
+              <input id="clave" type="text" v-model="claveNueva" @keydown.enter.prevent="guardarClave"
+                autocomplete="off" autocapitalize="off" spellcheck="false">
+              <button type="button" class="secundario" @click="guardarClave">Save key</button>
+            </div>
+          </div>
+          <div v-else class="buscador">
+            <div class="enlinea">
+              <input type="search" v-model="busqueda.texto" @keydown.enter.prevent="buscar" aria-label="Search online"
+                :placeholder="form.tipo === 'libro' ? 'Search by title or author' : 'Search for a game'">
+              <button type="button" class="secundario" @click="buscar" :disabled="busqueda.cargando">{{
+                busqueda.cargando ? 'Searching' : 'Search' }}</button>
+            </div>
+            <p v-if="busqueda.error" class="error" role="alert">{{ busqueda.error }}</p>
+            <p v-if="busqueda.hecha && !busqueda.resultados.length">No results. Fill in the details yourself.</p>
+            <ul v-if="busqueda.resultados.length">
+              <li v-for="r in busqueda.resultados" :key="r.id"><button type="button" @click="elegir(r)">
+                  <img v-if="r.caratula" :src="r.caratula" alt="" @error="$event.target.style.visibility = 'hidden'"><i
+                    v-else></i>
+                  <span><strong>{{ r.titulo }}</strong><span class="tenue">{{ r.detalle }}</span></span></button></li>
+            </ul>
+          </div>
+
+          <label>Title<input type="text" v-model="form.titulo" autocomplete="off"></label>
+          <div class="campos">
+            <label v-if="form.tipo === 'libro'">Author<input type="text" v-model="form.autor"
+                autocomplete="off"></label>
+            <label v-else>Platform<input type="text" v-model="form.plataforma" autocomplete="off"></label>
+            <label>Genre<input type="text" v-model="form.genero" autocomplete="off"></label>
+          </div>
+          <div v-if="form.tipo === 'juego'" class="fichas" role="group" aria-label="Choose a platform">
+            <button v-for="p in sugeridas" :key="p" type="button" :aria-pressed="form.plataforma === p"
+              :style="{ '--c': colorDe({ tipo: 'juego', plataforma: p }) }" @click="form.plataforma = p">{{ p
+              }}</button>
+          </div>
+          <label>Status
+            <select :value="form.estado" @change="cambiarEstado($event.target.value)">
+              <option v-for="e in estados" :key="e" :value="e">{{ etiqueta(e, form.tipo) }}</option>
+            </select></label>
+          <div class="campos">
+            <label>Start date<input type="date" v-model="form.inicio"></label>
+            <label>End date<input type="date" v-model="form.fin"></label>
+            <label>Rating
+              <select v-model="form.calificacion">
+                <option :value="null">Not rated</option>
+                <option v-for="n in 10" :key="n" :value="n">{{ n }}/10</option>
+              </select></label>
+            <label v-if="form.tipo === 'juego'">Hours played<input type="number" inputmode="decimal" min="0" step="any"
+                v-model="form.horas"></label>
+            <template v-else>
+              <label>Current page<input type="number" inputmode="numeric" min="0" v-model="form.paginaActual"></label>
+              <label>Total pages<input type="number" inputmode="numeric" min="0" v-model="form.paginas"></label>
+            </template>
+          </div>
+          <label>Cover image URL<input type="url" v-model="form.caratula" placeholder="https://"
+              autocomplete="off"></label>
+          <label>Notes<textarea rows="3" v-model="form.notas"></textarea></label>
+          <p v-if="errorForm" class="error" role="alert">{{ errorForm }}</p>
+          <div class="pie">
+            <button class="principal">Save</button>
+            <button v-if="form.id" type="button" class="plano peligro" @click="eliminar">Delete</button>
+          </div>
+        </form>
+      </dialog>
+    </template>
+    <p class="aviso" role="status" :class="{ visible: aviso }">{{ aviso }}</p>
+  </div>
+</body>
+
+</html>
